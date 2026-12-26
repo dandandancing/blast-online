@@ -48,14 +48,14 @@ createServer(async(req,res)=>{
     req.setEncoding('utf8')
     for await(const chunk of req){
       raw+=chunk
-      if(raw.length>(p.id===1?65536:512)) return fail(413)
+      if(raw.length>(p.id===1?95000:12000)) return fail(413)
     }
     const m=JSON.parse(raw), room=p.room
     if(p.id===1){
       room.busy=!!m.frame
       for(const q of room.values()) if(q!==p) emit(q,{frame:m.frame,result:m.result})
     }else if(room.busy && room.has(1)){
-      emit(room.get(1),{from:p.id,keys:m.keys,actions:m.actions})
+      emit(room.get(1),{from:p.id,steps:m.steps,round:m.round})
     }
     res.writeHead(204).end()
   }catch{fail()}

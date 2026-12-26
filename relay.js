@@ -30,12 +30,12 @@ export default {async fetch(req,env){
  const who=await sql('SELECT id FROM seats WHERE room=? AND token=? AND touched>?',code,token,cut).first()
  if(!who)return reply({error:'連線已逾時'})
  const host=who.id===1
- if(!host && raw.length>1024)return reply({error:'操作資料過大'})
+ if(!host && raw.length>12000)return reply({error:'操作資料過大'})
  const update=body?sql('UPDATE seats SET touched=?,payload=?,busy=? WHERE room=? AND token=?',now,JSON.stringify(body),host&&body.frame?1:0,code,token):
  sql('UPDATE seats SET touched=? WHERE room=? AND token=?',now,code,token)
  const [,list]=await env.DB.batch([update,sql('SELECT id,CASE WHEN id=? THEN NULL ELSE payload END data FROM seats WHERE room=? AND touched>? AND (id=1 OR ?=1 OR id=?) ORDER BY id',who.id,code,cut,who.id,who.id)])
  if(list.results[0]?.id!==1)return reply({error:'房主已離線'})
  if(host)return reply({ids:list.results.map(q=>q.id),inputs:list.results.slice(1).map(q=>({...JSON.parse(q.data),from:q.id}))})
  const m=JSON.parse(list.results[0].data)
- return reply({frame:m.frame,result:m.result,ids:m.ids,seq:m.seq})
+ return reply({frame:m.frame,result:m.result,ids:m.ids,seq:m.seq,signal:m.signal?.[who.id]})
 }}

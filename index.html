@@ -612,7 +612,7 @@
 
   <dialog id="lobby">
 <h2>洞穴對戰</h2><p>2～4 人・每人一條命・最後生還者獲勝<br>房主請保持遊戲分頁在前景</p>
-<div id="entry"><button id="host">建立房間</button><br><input id="code" placeholder="六位房號" maxlength="6"><button id="join">加入</button></div>
+<div id="entry"><label style="display:block;font-size:13px"><input id="direct" style="width:auto" type="checkbox">好友直連（雙方勾選）<br>使用 Google STUN，會向對方透露網路位址</label><button id="host">建立房間</button><br><input id="code" placeholder="六位房號" maxlength="6"><button id="join">加入</button></div>
 <div id="waiting" hidden>房號 <strong id="number"></strong><button id="invite">複製邀請</button><br>
 <select id="map"><option value="1">右下寶庫 I</option><option value="2">地裂雙區</option><option value="3">右上寶庫 II</option></select>
 <button id="fight">開始對戰</button></div><p id="note"></p><button id="leave">離開・回主選單</button></dialog>
@@ -1259,12 +1259,12 @@
       /* =========================================================
          玩家控制、轉角滑動、洞穴傳送與即時再傳送
          ========================================================= */
-      function updatePlayer(dt) {
+      function updatePlayer(dt, predict=false, clock=dt) {
         const p = state.player;
         if (!p || !p.alive) return;
 
-        if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-        if (p.caveCooldown > 0) p.caveCooldown = Math.max(0, p.caveCooldown - dt);
+        if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - clock);
+        if (p.caveCooldown > 0) p.caveCooldown = Math.max(0, p.caveCooldown - clock);
 
         // 更新炸彈穿透離開判定
         for (const b of state.bombs) {
@@ -1345,6 +1345,7 @@
           p.y = Math.max(1.34, Math.min(ROWS - 1.34, p.y));
         }
 
+        if(predict)return;
         const pc = Math.floor(p.x);
         const pr = Math.floor(p.y);
         const curKey = keyOf(pc, pr);
@@ -1377,7 +1378,7 @@
         // 拾取強化道具
         for (let i = state.revealedItems.length - 1; i >= 0; i--) {
           const item = state.revealedItems[i];
-          if (item.bounceTimer > 0) item.bounceTimer = Math.max(0, item.bounceTimer - dt);
+          if ((!players.length || p.id===1) && item.bounceTimer > 0) item.bounceTimer = Math.max(0, item.bounceTimer - dt);
           if (item.col === pc && item.row === pr) {
             collectItem(item.type, pc, pr);
             state.revealedItems.splice(i, 1);
@@ -1392,7 +1393,7 @@
 
       /** 主動再傳送 (Shift / C / 膠囊按鈕 / 觸控傳送鍵) */
       function manualCaveWarp() {
-        if(guest()){if(players.length&&actions.length<8)actions.push('c');return}
+        if(guest()){if(players.length&&state.player.alive&&actions.length<8)actions.push('c');return}
         if (state.mode !== "playing" || !state.player || !state.player.alive) return;
         const p = state.player;
         const cave = getCaveAt(Math.floor(p.x), Math.floor(p.y));
@@ -1477,7 +1478,7 @@
          ========================================================= */
       let nextBombId = 1;
       function placeBomb() {
-        if(guest()){if(players.length&&actions.length<8)actions.push('b');return}
+        if(guest()){if(players.length&&state.player.alive&&actions.length<8)actions.push('b');return}
         if (state.mode !== "playing" || !state.player || !state.player.alive) return;
         const p = state.player;
         if (own(p).length >= p.maxBombs) return;
@@ -1502,7 +1503,7 @@
       }
 
       function manualDetonate() {
-        if(guest()){if(players.length&&actions.length<8)actions.push('x');return}
+        if(guest()){if(players.length&&state.player.alive&&actions.length<8)actions.push('x');return}
         if (state.mode !== "playing" || !state.player || !state.player.hasRemote) return;
         if (state.bombs.length === 0) return;
         const b=own(state.player)[0];if(b&&state.player.alive)detonateBomb(b,false);
@@ -1754,6 +1755,7 @@
         }
         if (state.flashAlpha > 0) state.flashAlpha = Math.max(0, state.flashAlpha - dt * 1.4);
 
+        if(guest()&&players.length) advanceGuest(dt)
         sync(timestamp);render();
         requestAnimationFrame(loop);
       }
@@ -2310,6 +2312,8 @@
         ui.enemies.textContent = state.enemies.length;
         if(players.length){
           ui.stageName.textContent=state.player.alive?'你是 '+me+' 號・剩 '+players.filter(p=>p.alive).length+' 人':'觀戰中'
+          ui.enemies.parentElement.querySelector('.stat-label').textContent='連線'
+          ui.enemies.textContent=stream?.mode?.()||'區網'
           ui.lives.textContent=state.player.alive?'❤️':'0'
         }
         ui.legendC.style.display = state.caves.some(c => c.id === "C") ? "inline-flex" : "none";
@@ -2495,18 +2499,17 @@
             note.textContent='你是 '+me+' 號 ・ 已加入 '+ids.length+' / 4 人'
             el('fight').disabled=ids.length<2
           }
-          if(m.from && players.length){
-            const input=inputs[m.from]??={queue:[]}
-            input.keys=m.keys||{}; input.at=performance.now()
-            if(Array.isArray(m.actions)&&input.queue.length<12) input.queue.push(...m.actions.slice(0,4))
-          }
+          if(m.from && players.length) acceptSteps(m)
           if(m.frame && guest()){
+
             const f=m.frame
-            if(!players.length) enter()
+            if(!players.length||round!==f.round){enter();round=f.round}
+            const previous=players
             players=f.players
             state.player=players.find(p=>p.id===me)
             for(const k of fields) state[k]=f[k]
             state.vaultFloorCells=new Set(f.vault)
+            reconcile(previous)
             for(const name of f.sounds) if(/^play[A-Z]/.test(name)&&typeof audio[name]==='function') audio[name]()
             updateHud()
           }
@@ -2514,7 +2517,58 @@
         }
       }
       const fields=['grid','stage','stageTitle','stageTemplate','caves','bombs','flames','revealedItems','timeLeft','particles','floatingTexts','flashAlpha','flashColor','score']
-      let sounds=[]
+      let round,history=[],stepId=0,carry=0,targets={},sounds=[]
+      const decodeKeys=n=>({up:n&1,down:n&2,left:n&4,right:n&8})
+      function acceptSteps(m){
+            if(m.round!==round||!Array.isArray(m.steps))return
+            const input=inputs[m.from]??={queue:[],last:0}
+            for(const step of m.steps.slice(-150)){
+              if(!Array.isArray(step))continue
+              const [id,ms,mask,buttons]=step
+              if(!Number.isSafeInteger(id)||id<=input.last||ms!==16.667||!Number.isInteger(mask)||typeof buttons!=='string')continue
+              if(input.queue.length>=150)break
+              input.last=id
+              input.queue.push([id,ms,mask,buttons.slice(0,4)])
+            }
+          }
+      function advanceGuest(dt){
+        const p=state.player
+        for(const q of players){
+          const t=targets[q.id]
+          if(!t)continue
+          const mix=1-Math.exp(-dt*17)
+          q.x+=(t.x-q.x)*mix;q.y+=(t.y-q.y)*mix
+        }
+        if(!p.alive)return
+        carry+=dt
+        // Fixed time steps let both devices replay identical motion.
+        while(carry>=1/60){
+          const k=state.keys
+          const mask=+k.up|k.down<<1|k.left<<2|k.right<<3
+          const buttons=actions.splice(0,4).join('')
+          history.push([++stepId,16.667,mask,buttons])
+          if(history.length>150)history.shift()
+          updatePlayer(1/60,true)
+          carry-=1/60
+        }
+      }
+      function reconcile(previous){
+        targets={}
+        for(const q of players){
+          const old=previous.find(t=>t.id===q.id)
+          if(q.id!==me&&old&&Math.hypot(old.x-q.x,old.y-q.y)<1.6){
+            targets[q.id]={x:q.x,y:q.y};q.x=old.x;q.y=old.y
+          }
+        }
+        const p=state.player,keys=state.keys
+        p.passThroughBombs=new Set(p.pass||[])
+        history=history.filter(([id])=>id>(p.ack||0))
+        for(const [,ms,mask] of history){
+          state.keys=decodeKeys(mask)
+          updatePlayer(ms/1000,true)
+        }
+        state.keys=keys
+      }
       for(const k of Object.getOwnPropertyNames(RetroAudio.prototype).filter(k=>k.startsWith('play'))){
         const original=audio[k].bind(audio)
         audio[k]=(...args)=>{if(me===1&&players.length) sounds.push(k);original(...args)}
@@ -2522,7 +2576,7 @@
       function enter(){
         lobby.close(); clearKeys(); hideAllOverlays()
         state.mode='playing';state.portal=null;state.enemies=[];state.lives=1
-        actions=[]; inputs={}; sounds=[]; lastSent=0;lastInput=''
+        history=[];stepId=0;carry=0;targets={};round=Date.now();actions=[]; inputs={}; sounds=[]; lastSent=0;lastInput=''
         if(audio.bgmEnabled) audio.startBgm()
       }
       function fight(){
@@ -2554,13 +2608,25 @@
           if(!p.alive)continue
           state.player=p
           const input=inputs[p.id]
-          state.keys=p.id===1?local:input&&performance.now()-input.at<600?input.keys:{}
-          for(const a of input?.queue.splice(0)||[]){
-            if(a==='b') placeBomb()
-            if(a==='x') manualDetonate()
-            if(a==='c') manualCaveWarp()
+          if(p.id===1){state.keys=local;updatePlayer(dt)}
+          else {
+            p.credit=Math.min(1.5,(p.credit||0)+dt)
+            // Replay ordered taps once, with a host-side movement budget.
+            let count=0
+            while(input?.queue.length && p.credit>=.016 && count++<8){
+              const [id,ms,mask,buttons]=input.queue.shift()
+              state.keys=decodeKeys(mask)
+              for(const a of buttons){
+                if(a==='b') placeBomb()
+                if(a==='x') manualDetonate()
+                if(a==='c') manualCaveWarp()
+              }
+              updatePlayer(ms/1000,false,count===1?dt:0)
+              p.credit-=ms/1000;p.ack=id
+              if(p.invulnTimer<=0&&state.flames.some(f=>f.col===Math.floor(p.x)&&f.row===Math.floor(p.y)))break
+            }
+            if(!count){state.keys={};updatePlayer(0,false,dt)}
           }
-          updatePlayer(dt)
           if(p.invulnTimer<=0&&state.flames.some(f=>f.col===Math.floor(p.x)&&f.row===Math.floor(p.y))){
             eliminate(p); audio.playHurt()
           }
@@ -2577,23 +2643,25 @@
       function sync(now){
         if(!players.length||sending)return
         if(guest()){
-          const keys=JSON.stringify(state.keys)
-          if(keys===lastInput&&!actions.length&&now-lastSent<180)return
-          lastInput=keys;lastSent=now;sending=true
-          send({keys:state.keys,actions:actions.splice(0)}).finally(()=>sending=false)
+          if(!state.player.alive||!history.length)return
+          const latest=history.at(-1)
+          if(now-lastSent<33&&latest[2]===lastInput&&!latest[3])return
+          lastInput=latest[2];lastSent=now;sending=true
+          send({round,steps:history.slice()}).finally(()=>sending=false)
         }else{
           const alive=players.filter(p=>p.alive)
           if(alive.length<=1||!state.timeLeft){
             const result=alive.length===1?alive[0].id+' 號獲勝！':'平手！'
             send({result});finish(result);return
           }
-          if(now-lastSent<45)return
+          if(now-lastSent<30)return
           lastSent=now
-          const frame={players,vault:[...state.vaultFloorCells],sounds:sounds.splice(0)}
+          const frame={round,players:players.map(p=>({...p,pass:[...p.passThroughBombs]})),vault:[...state.vaultFloorCells],sounds:sounds.splice(0)}
           for(const k of fields)frame[k]=state[k]
           frame.particles=state.particles.slice(-50);frame.floatingTexts=state.floatingTexts.slice(-12);sending=true; send({frame}).finally(()=>sending=false)
         }
       }
+      el('direct').parentElement.hidden=true
       el('online').onclick=()=>lobby.showModal()
       el('host').onclick=()=>connect('')
       el('join').onclick=()=>{
