@@ -552,7 +552,7 @@
               <select id="soloMap" class="btn-stage-pick" aria-label="單人地圖" style="background:#18324b;color:white"></select>
               <button id="btnStart" class="btn-primary">單人開始</button>
             </div>
-            <small>🥊 撿到手套後，朝炸彈走就能推動</small>
+            <small>🥊 撿到手套後，朝炸彈走，推一下就滑到底</small>
           </div>
         </div>
 
@@ -1218,14 +1218,14 @@
         const t = state.grid[r][c];
         if (t === TILE_HARD || t === TILE_VAULT) return true;
         if (t === TILE_BRICK && !enemy.canPassBrick) return true;
-        if (getBombAt(c, r)) return true;
+        if (occupiedBomb(c, r)) return true;
         return false;
       }
 
       function isBlockedForPlayer(c, r, player) {
         if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return true;
         if (state.grid[r][c] !== TILE_EMPTY) return true;
-        const bomb = getBombAt(c, r);
+        const bomb = occupiedBomb(c, r);
         if (bomb) {
           if (player.hasBombPass || player.passThroughBombs.has(bomb.id)) return false;
           return true;
@@ -1236,18 +1236,67 @@
       /* =========================================================
          玩家控制、轉角滑動、洞穴傳送與即時再傳送
          ========================================================= */
+      const SLIDE_SPEED=8 // 格／秒
+      function occupiedBomb(c,r){
+        return getBombAt(c,r)||state.bombs.find(b=>{
+          const m=b.slide
+          return m&&m.x+m.dx===c&&m.y+m.dy===r
+        })
+      }
+      function canSlide(x,y){
+        if(state.grid[y]?.[x]!==TILE_EMPTY||occupiedBomb(x,y))return false
+        const standing=q=>q?.alive&&Math.floor(q.x)===x&&Math.floor(q.y)===y
+        return !standing(state.player)&&!players.some(standing)&&!state.enemies.some(standing)
+      }
       function pushBomb(p,c,r,dx,dy,predict){
-        const bomb=getBombAt(c+dx,r+dy)
-        if(!bomb)return
-        const x=c+2*dx,y=r+2*dy
-        if(state.grid[y]?.[x]!==TILE_EMPTY||getBombAt(x,y))return
-        const occupied=q=>q.alive&&Math.floor(q.x)===x&&Math.floor(q.y)===y
-        if(players.some(occupied)||state.enemies.some(occupied))return
-        bomb.col=x;bomb.row=y
-        if(predict)return
-        for(const q of players.length?players:[p])q.passThroughBombs.delete(bomb.id)
-        if(state.flames.some(f=>f.col===x&&f.row===y)){
-          bomb.chainScheduled=true;bomb.timer=0
+        const b=getBombAt(c+dx,r+dy)
+        if(!p.hasPush||!b||b.slide||!canSlide(b.col+dx,b.row+dy))return
+        b.slide={x:b.col,y:b.row,dx,dy,t:0}
+        if(predict)b.localPush=true
+        else for(const q of players.length?players:[p])q.passThroughBombs.delete(b.id)
+      }
+      // 格心之間持續移動，跨格時保留本影格剩餘距離。爆心採最近的格子。
+      function moveBomb(b,dt){
+        const m=b.slide
+        if(!m)return
+        let distance=SLIDE_SPEED*Math.min(dt,Math.max(0,b.timer))
+        while(distance>0){
+          const step=Math.min(1-m.t,distance)
+          m.t+=step;distance-=step
+          if(m.t>=.5){
+            b.col=m.x+m.dx;b.row=m.y+m.dy
+            if(state.flames.some(f=>f.col===b.col&&f.row===b.row)){
+              b.timer=0;b.chainScheduled=true;return
+            }
+          }
+          if(m.t<1)break
+          const free=canSlide(b.col+m.dx,b.row+m.dy)
+          m.x=b.col;m.y=b.row;m.t=0
+          if(!free){b.slide=null;break}
+        }
+      }
+      function bombPosition(b){
+        const m=b.slide
+        return m?[m.x+m.dx*m.t,m.y+m.dy*m.t]:[b.col,b.row]
+      }
+      function predictBombs(dt,replay=false){
+        for(const b of state.bombs){
+          if(replay&&!b.localPush)continue
+          moveBomb(b,dt)
+          b.timer=Math.max(0,b.timer-dt)
+          b.pulse+=dt*7.5
+          const decay=Math.exp(-dt*16)
+          b.offsetX=(b.offsetX||0)*decay
+          b.offsetY=(b.offsetY||0)*decay
+        }
+      }
+      function smoothBombs(previous){
+        for(const b of state.bombs){
+          const old=previous.find(q=>q.id===b.id)
+          if(!old)continue
+          const [x,y]=bombPosition(b),[ox,oy]=bombPosition(old)
+          b.offsetX=ox+(old.offsetX||0)-x
+          b.offsetY=oy+(old.offsetY||0)-y
         }
       }
 
@@ -1411,7 +1460,7 @@
         p.invulnTimer = Math.max(p.invulnTimer, 1.0);
 
         // 若出口格剛好有炸彈，自動加入穿透集合避免卡住
-        const exitBomb = getBombAt(cave.pairC, cave.pairR);
+        const exitBomb = occupiedBomb(cave.pairC, cave.pairR);
         if (exitBomb) {
           p.passThroughBombs.add(exitBomb.id);
         }
@@ -1488,7 +1537,7 @@
         const col = Math.floor(p.x);
         const row = Math.floor(p.y);
         if (state.grid[row][col] !== TILE_EMPTY) return;
-        if (getBombAt(col, row)) return;
+        if (occupiedBomb(col, row)) return;
 
         state.bombs.push({
           id: nextBombId++,
@@ -1779,6 +1828,7 @@
         for (let i = state.bombs.length - 1; i >= 0; i--) {
           const b = state.bombs[i];
           b.pulse += dt * 7.5;
+          moveBomb(b,dt);
           b.timer -= dt;
           if (b.timer <= 0) detonateBomb(b, b.chainScheduled);
         }
@@ -2128,8 +2178,9 @@
       }
 
       function drawBomb(b, s, onCave) {
-        const cx = (b.col + 0.5) * s;
-        const cy = (b.row + 0.53) * s;
+        const [x,y]=bombPosition(b);
+        const cx = (x + (b.offsetX||0) + 0.5) * s;
+        const cy = (y + (b.offsetY||0) + 0.53) * s;
         const baseScale = onCave ? 0.27 : 0.34;
         const r = s * baseScale * (1 + Math.sin(b.pulse) * 0.1);
 
@@ -2508,12 +2559,13 @@
 
             const f=m.frame
             if(!players.length||round!==f.round){enter();round=f.round}
-            const previous=players
+            const previous=players, previousBombs=players.length?state.bombs:[]
             players=f.players
             state.player=players.find(p=>p.id===me)
             for(const k of fields) state[k]=f[k]
             state.vaultFloorCells=new Set(f.vault)
             reconcile(previous)
+            smoothBombs(previousBombs)
             for(const name of f.sounds) if(/^play[A-Z]/.test(name)&&typeof audio[name]==='function') audio[name]()
             updateHud()
           }
@@ -2536,6 +2588,7 @@
             }
           }
       function advanceGuest(dt){
+        predictBombs(dt)
         const p=state.player
         for(const q of players){
           const t=targets[q.id]
@@ -2569,6 +2622,7 @@
         history=history.filter(([id])=>id>(p.ack||0))
         for(const [,ms,mask] of history){
           state.keys=decodeKeys(mask)
+          predictBombs(ms/1000,true)
           updatePlayer(ms/1000,true)
         }
         state.keys=keys
