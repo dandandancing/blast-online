@@ -501,7 +501,7 @@
     <!-- 頂部精簡 HUD -->
     <header class="hud">
       <div class="hud-stats">
-        <div class="stat-pill stage-pill"><span id="hudStageName" class="stat-value gold">第 1 關・寶庫 I</span></div>
+        <div class="stat-pill stage-pill"><span id="hudStageName" class="stat-value gold">第 1 關・青草廣場</span></div>
         <div class="stat-pill"><span class="stat-label">時間</span><span id="hudTime" class="stat-value cyan">200</span></div>
         <div class="stat-pill"><span class="stat-label">分數</span><span id="hudScore" class="stat-value">0</span></div>
         <div class="stat-pill"><span class="stat-label">生命</span><span id="hudLives" class="stat-value red">❤️❤️❤️</span></div>
@@ -510,6 +510,7 @@
         <div class="stat-pill"><span class="stat-label">🔥</span><span id="hudFire" class="stat-value">1</span></div>
         <div class="stat-pill"><span class="stat-label">⚡</span><span id="hudSpeed" class="stat-value">1</span></div>
         <span id="badgeRemote" class="power-badge">📡 遙控[X/E]</span>
+        <span id="badgePush" class="power-badge">🥊 推彈</span>
         <span id="badgePass" class="power-badge">🥾 穿彈</span>
         <div class="cave-legend" title="洞穴配對圖例">
           <span class="cl-dot cl-a">A</span>
@@ -547,11 +548,11 @@
             <span><kbd>Shift</kbd>/<kbd>C</kbd> 洞口再傳送</span>
           </div>
           <div class="title-actions">
-            <button id="online">好友連線對戰　2–4 人</button><button id="btnStart" class="btn-primary">開始遊戲（第 1 關・地下寶庫 I）</button>
-            <div class="stage-quick-row">
-              <button id="btnStartStage2" class="btn-stage-pick">🌀 從地裂雙區開始（第 2 關）</button>
-              <button id="btnStartStage3" class="btn-stage-pick vault2">🏛 從右上寶庫開始（第 3 關）</button>
+            <button id="online">好友連線對戰　2–4 人</button><div class="stage-quick-row">
+              <select id="soloMap" class="btn-stage-pick" aria-label="單人地圖" style="background:#18324b;color:white"></select>
+              <button id="btnStart" class="btn-primary">單人開始</button>
             </div>
+            <small>🥊 撿到手套後，朝炸彈走就能推動</small>
           </div>
         </div>
 
@@ -614,7 +615,7 @@
 <h2>洞穴對戰</h2><p>2～4 人・每人一條命・最後生還者獲勝<br>房主請保持遊戲分頁在前景</p>
 <div id="entry"><label style="display:block;font-size:13px"><input id="direct" style="width:auto" type="checkbox">好友直連（雙方勾選）<br>使用 Google STUN，會向對方透露網路位址</label><button id="host">建立房間</button><br><input id="code" placeholder="六位房號" maxlength="6"><button id="join">加入</button></div>
 <div id="waiting" hidden>房號 <strong id="number"></strong><button id="invite">複製邀請</button><br>
-<select id="map"><option value="1">右下寶庫 I</option><option value="2">地裂雙區</option><option value="3">右上寶庫 II</option></select>
+<select id="map" aria-label="對戰地圖"></select>
 <button id="fight">開始對戰</button></div><p id="note"></p><button id="leave">離開・回主選單</button></dialog>
 <script>
     (() => {
@@ -636,7 +637,7 @@
         FIRE: "fire",
         SPEED: "speed",
         REMOTE: "remote",
-        PASS: "pass",
+        PASS: "pass", PUSH:"push",
       };
 
       const CAVE_PALETTE = {
@@ -861,7 +862,7 @@
         mode: "title",
         stage: 1,
         stageTemplate: 1,
-        stageTitle: "寶庫 I",
+        stageTitle: "青草廣場",
         score: 0,
         highScore: Number(localStorage.getItem(STORAGE_KEY) || 0),
         lives: 3,
@@ -908,7 +909,7 @@
           fireRange: 1,
           speedLevel: 1,
           hasRemote: false,
-          hasBombPass: false,
+          hasBombPass: false, hasPush:false,
           invulnTimer: 1.2,
           caveCooldown: 0,
           mustLeaveCaveTile: null,
@@ -959,11 +960,34 @@
       }
 
       /* =========================================================
-         地圖與三張特色洞窟關卡生成
+         開放式競技場
          ========================================================= */
+      // 每張地圖分別設定地板、開放區、金框牆及配對捷徑。
+      const maps=[
+        {name:"青草廣場",floor:["#52b355","#449e48"],open:[[6,4,8,8]],walls:[],gates:[[1,11,13,1],[3,7,11,9]]},
+        {name:"三橋峽谷",floor:["#409682","#358471"],open:[[6,5,8,7]],walls:[[7,1,7,2],[7,4,7,5],[7,7,7,8],[7,10,7,11]],gates:[[1,11,13,1],[5,3,9,9],[3,5,11,5]]},
+        {name:"琥珀環道",floor:["#a87a43","#916538"],open:[[3,3,11,3],[3,9,11,9],[3,3,3,9],[11,3,11,9]],walls:[[6,5,8,7]],gates:[[1,11,13,11],[5,7,11,1],[3,5,9,9]]},
+        {name:"冰晶雙廊",floor:["#448baf","#387da1"],open:[[3,2,4,10],[10,2,11,10],[6,4,8,8]],walls:[[5,4,5,8],[9,4,9,8]],gates:[[3,9,11,3],[7,5,13,11],[1,5,7,9]]},
+        {name:"紫藤十字街",floor:["#7560a0","#66528e"],open:[[6,1,8,11],[1,5,13,7]],walls:[[3,3,4,4],[10,3,11,4],[3,8,4,9],[10,8,11,9]],gates:[[1,11,13,1],[5,5,9,7]]},
+        {name:"紅岩折返道",floor:["#aa5e50","#984e42"],open:[[2,2,4,10],[10,2,12,10]],walls:[[1,4,8,4],[6,8,13,8]],gates:[[3,3,11,9],[1,11,13,1],[5,7,9,5]]},
+        {name:"翡翠棋盤",floor:["#328775","#287568"],open:[[2,2,12,10]],walls:[[3,3,3,3],[7,3,7,3],[11,3,11,3],[5,6,5,6],[9,6,9,6],[3,9,3,9],[7,9,7,9],[11,9,11,9]],gates:[[1,11,13,1],[5,3,9,9],[3,7,11,5]]},
+        {name:"星光競技場",floor:["#535f98","#444f84"],open:[[2,2,12,10]],walls:[[4,4,6,4],[8,4,10,4],[4,8,6,8],[8,8,10,8],[4,5,4,7],[10,5,10,7]],gates:[[3,5,11,7],[7,6,13,11],[5,9,11,1]]}
+      ]
+      function connected(grid){
+        // 不經過會自動傳送的洞口，也能步行到所有空地。
+        const walk=(x,y)=>grid[y][x]===TILE_EMPTY&&!getCaveAt(x,y)
+        const todo=[[1,1]],seen=new Set([keyOf(1,1)])
+        for(const [x,y] of todo){
+          for(const [c,r] of [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]){
+            if(!walk(c,r)||seen.has(keyOf(c,r)))continue
+            seen.add(keyOf(c,r));todo.push([c,r])
+          }
+        }
+        return grid.every((row,r)=>row.every((_,c)=>!walk(c,r)||seen.has(keyOf(c,r))))
+      }
       function buildStage(stageNum, resetPlayerStats = false) {
         state.stage = stageNum;
-        state.stageTemplate = ((stageNum - 1) % 3) + 1;
+        state.stageTemplate = ((stageNum - 1) % maps.length) + 1;
         state.timeLeft = 200;
         state.timeOutTriggered = false;
         state.bombs = [];
@@ -978,9 +1002,8 @@
         state.vaultFloorCells = new Set();
 
         const tpl = state.stageTemplate;
-        if (tpl === 1) state.stageTitle = "寶庫 I";
-        else if (tpl === 2) state.stageTitle = "地裂雙區";
-        else state.stageTitle = "寶庫 II";
+        const map=maps[tpl-1]
+        state.stageTitle=map.name
 
         if (resetPlayerStats || !state.player) {
           state.player = createPlayer();
@@ -1017,72 +1040,18 @@
         // 出生點與 L 型安全區永遠保護
         [[1, 1], [2, 1], [3, 1], [1, 2], [1, 3]].forEach(([c, r]) => state.protectedTiles.add(keyOf(c, r)));
 
-        let portalAllowedCheck = () => true;
-
-        if (tpl === 1) {
-          // ===== 第 1 關：地下寶庫 I - 右下岩室 =====
-          for (let y = 8; y <= 12; y++) grid[y][10] = TILE_VAULT;
-          for (let x = 10; x <= 14; x++) grid[8][x] = TILE_VAULT;
-
-          for (let y = 9; y <= 11; y++) {
-            for (let x = 11; x <= 13; x++) {
-              grid[y][x] = TILE_EMPTY;
-              state.vaultFloorCells.add(keyOf(x, y));
-              state.protectedTiles.add(keyOf(x, y));
-            }
-          }
-
-          addCavePair("A", { c: 1, r: 11 }, { c: 13, r: 1 });
-          addCavePair("B", { c: 3, r: 7 }, { c: 12, r: 10 });
-
-          // 開局可見炸彈 +1 與寶庫黃金炸彈 +2
-          state.revealedItems.push({ col: 3, row: 1, type: POWER.BOMB, bounceTimer: 0 });
-          state.revealedItems.push({ col: 11, row: 9, type: POWER.BOMB_GOLD, bounceTimer: 0 });
-          state.revealedItems.push({ col: 13, row: 9, type: POWER.BOMB, bounceTimer: 0 });
-          state.revealedItems.push({ col: 11, row: 11, type: POWER.FIRE, bounceTimer: 0 });
-
-          portalAllowedCheck = (c, r) => !state.vaultFloorCells.has(keyOf(c, r));
-        } else if (tpl === 2) {
-          // ===== 第 2 關：地裂雙區洞窟戰場 =====
-          for (let y = 1; y <= 11; y++) grid[y][7] = TILE_VAULT;
-
-          addCavePair("A", { c: 1, r: 11 }, { c: 13, r: 1 });
-          addCavePair("B", { c: 5, r: 3 }, { c: 9, r: 9 });
-          addCavePair("C", { c: 3, r: 5 }, { c: 11, r: 5 });
-
-          state.revealedItems.push({ col: 3, row: 1, type: POWER.BOMB, bounceTimer: 0 });
-          // 右區預置寶藏區
-          [[11, 11], [12, 11], [13, 11]].forEach(([c, r]) => {
-            grid[r][c] = TILE_EMPTY;
-            state.vaultFloorCells.add(keyOf(c, r));
-            state.protectedTiles.add(keyOf(c, r));
-          });
-          state.revealedItems.push({ col: 11, row: 11, type: POWER.BOMB_GOLD, bounceTimer: 0 });
-          state.revealedItems.push({ col: 13, row: 11, type: POWER.BOMB, bounceTimer: 0 });
-        } else {
-          // ===== 第 3 關：地下寶庫 II - 右上岩室 =====
-          for (let y = 0; y <= 4; y++) grid[y][10] = TILE_VAULT;
-          for (let x = 10; x <= 14; x++) grid[4][x] = TILE_VAULT;
-
-          for (let y = 1; y <= 3; y++) {
-            for (let x = 11; x <= 13; x++) {
-              grid[y][x] = TILE_EMPTY;
-              state.vaultFloorCells.add(keyOf(x, y));
-              state.protectedTiles.add(keyOf(x, y));
-            }
-          }
-
-          addCavePair("A", { c: 1, r: 11 }, { c: 13, r: 11 });
-          addCavePair("B", { c: 5, r: 7 }, { c: 12, r: 2 });
-          addCavePair("C", { c: 3, r: 1 }, { c: 9, r: 9 });
-
-          state.revealedItems.push({ col: 3, row: 1, type: POWER.BOMB, bounceTimer: 0 });
-          state.revealedItems.push({ col: 11, row: 1, type: POWER.BOMB_GOLD, bounceTimer: 0 });
-          state.revealedItems.push({ col: 13, row: 1, type: POWER.FIRE, bounceTimer: 0 });
-          state.revealedItems.push({ col: 11, row: 3, type: POWER.BOMB, bounceTimer: 0 });
-
-          portalAllowedCheck = (c, r) => !state.vaultFloorCells.has(keyOf(c, r));
+        for(const [areas,tile] of [[map.open,TILE_EMPTY],[map.walls,TILE_VAULT]]){
+          for(const [x,y,x2,y2] of areas)for(let r=y;r<=y2;r++)for(let c=x;c<=x2;c++)grid[r][c]=tile
         }
+        map.gates.forEach(([c,r,x,y],i)=>addCavePair("ABC"[i],{c,r},{c:x,r:y}))
+        const treasure=(col,row,type)=>{
+          state.protectedTiles.add(keyOf(col,row))
+          state.revealedItems.push({col,row,type,bounceTimer:0})
+        }
+        treasure(1,3,POWER.PUSH)
+        treasure(3,1,POWER.BOMB)
+        treasure(13,9,POWER.BOMB_GOLD)
+        treasure(5,11,POWER.FIRE)
 
         // 對每一個洞口強制建立 L 型／直線 2 格逃生保護區
         for (const cv of state.caves) {
@@ -1104,7 +1073,8 @@
             if (state.revealedItems.some(it => it.col === c && it.row === r)) continue;
             if (Math.random() < brickChance) {
               grid[r][c] = TILE_BRICK;
-              brickCells.push({ c, r });
+              if(connected(grid))brickCells.push({c,r})
+              else grid[r][c]=TILE_EMPTY
             }
           }
         }
@@ -1112,8 +1082,15 @@
 
         // 配置過關傳送門與強化道具
         shuffle(brickCells);
-        const portalIdx = brickCells.findIndex(pt => portalAllowedCheck(pt.c, pt.r));
-        const portalCell = portalIdx >= 0 ? brickCells.splice(portalIdx, 1)[0] : { c: 5, r: 5 };
+        if(!brickCells.length){
+          for(let r=1;r<12&&!brickCells.length;r++)for(let c=1;c<14;c++){
+            if(grid[r][c]!==TILE_EMPTY||isProtectedTile(c,r))continue
+            grid[r][c]=TILE_BRICK
+            if(connected(grid)){brickCells.push({c,r});break}
+            grid[r][c]=TILE_EMPTY
+          }
+        }
+        const portalCell=brickCells.pop()
         state.grid[portalCell.r][portalCell.c] = TILE_BRICK;
         state.hiddenItems[keyOf(portalCell.c, portalCell.r)] = "portal";
         state.portal = { col: portalCell.c, row: portalCell.r, revealed: false, open: false, alarmCooldown: 0 };
@@ -1123,7 +1100,7 @@
           POWER.BOMB_GOLD,
           POWER.FIRE, POWER.FIRE,
           POWER.SPEED,
-          POWER.REMOTE,
+          POWER.REMOTE, POWER.PUSH,
         ];
         if (stageNum >= 3) itemPool.push(POWER.PASS);
         else itemPool.push(POWER.BOMB);
@@ -1259,6 +1236,21 @@
       /* =========================================================
          玩家控制、轉角滑動、洞穴傳送與即時再傳送
          ========================================================= */
+      function pushBomb(p,c,r,dx,dy,predict){
+        const bomb=getBombAt(c+dx,r+dy)
+        if(!bomb)return
+        const x=c+2*dx,y=r+2*dy
+        if(state.grid[y]?.[x]!==TILE_EMPTY||getBombAt(x,y))return
+        const occupied=q=>q.alive&&Math.floor(q.x)===x&&Math.floor(q.y)===y
+        if(players.some(occupied)||state.enemies.some(occupied))return
+        bomb.col=x;bomb.row=y
+        if(predict)return
+        for(const q of players.length?players:[p])q.passThroughBombs.delete(bomb.id)
+        if(state.flames.some(f=>f.col===x&&f.row===y)){
+          bomb.chainScheduled=true;bomb.timer=0
+        }
+      }
+
       function updatePlayer(dt, predict=false, clock=dt) {
         const p = state.player;
         if (!p || !p.alive) return;
@@ -1300,6 +1292,10 @@
           const centerY = curR + 0.5;
           const slideThreshold = 0.501;
           const half = 0.34;
+          const forward=(p.x-centerX)*dx+(p.y-centerY)*dy
+          const lateral=Math.abs((p.x-centerX)*dy-(p.y-centerY)*dx)
+          if(p.hasPush&&dt>0&&forward+speed*dt>=.16-1e-6&&lateral<.32)
+            pushBomb(p,curC,curR,dx,dy,predict)
 
           if (dx !== 0) {
             const targetC = curC + dx;
@@ -1460,6 +1456,12 @@
           audio.playPowerup();
           label = "📡 遙控器 [X/E]";
           color = "#7dd3fc";
+        } else if(type===POWER.PUSH){
+          p.hasPush=true
+          label="🥊 推彈手套！"
+          color="#ffbb96"
+          state.score+=200
+          audio.playPowerup()
         } else if (type === POWER.PASS) {
           p.hasBombPass = true;
           state.score += 200;
@@ -1844,7 +1846,7 @@
               ctx.fillStyle = (r + c) % 2 === 0 ? "#265d6e" : "#1f4e5c";
               ctx.fillRect(x, y, s, s);
             } else {
-              ctx.fillStyle = (r + c) % 2 === 0 ? "#52b355" : "#449e48";
+              ctx.fillStyle=maps[state.stageTemplate-1].floor[(r+c)%2];
               ctx.fillRect(x, y, s, s);
             }
           }
@@ -2088,14 +2090,14 @@
             [POWER.FIRE]: "#ffedd5",
             [POWER.SPEED]: "#e0f2fe",
             [POWER.REMOTE]: "#fef9c3",
-            [POWER.PASS]: "#ccfbf1",
+            [POWER.PUSH]: "#ffe3db", [POWER.PASS]: "#ccfbf1",
           };
           const bdMap = {
             [POWER.BOMB]: "#e11d48",
             [POWER.FIRE]: "#ea580c",
             [POWER.SPEED]: "#0284c7",
             [POWER.REMOTE]: "#ca8a04",
-            [POWER.PASS]: "#0d9488",
+            [POWER.PUSH]: "#ed4c31", [POWER.PASS]: "#0d9488",
           };
           ctx.fillStyle = bgMap[item.type] || "#fef3c7";
           ctx.strokeStyle = bdMap[item.type] || "#d97706";
@@ -2109,7 +2111,7 @@
             [POWER.FIRE]: "🔥",
             [POWER.SPEED]: "⚡",
             [POWER.REMOTE]: "📡",
-            [POWER.PASS]: "🥾",
+            [POWER.PUSH]: "🥊", [POWER.PASS]: "🥾",
           };
           ctx.font = `${Math.floor(s * 0.44)}px sans-serif`;
           ctx.textAlign = "center";
@@ -2324,6 +2326,7 @@
           ui.fire.textContent = state.player.fireRange;
           ui.speed.textContent = state.player.speedLevel;
           ui.badgeRemote.classList.toggle("active-remote", state.player.hasRemote);
+          el("badgePush").classList.toggle("active-remote",state.player.hasPush);
           ui.badgePass.classList.toggle("active-pass", state.player.hasBombPass);
           ui.touchDetonate.classList.toggle("ready", state.player.hasRemote && own(state.player).length > 0);
 
@@ -2407,9 +2410,10 @@
       window.addEventListener("blur", clearKeys);
       document.addEventListener("visibilitychange", () => { if (document.hidden) clearKeys(); });
 
-      document.getElementById("btnStart").addEventListener("click", () => startGameAt(1));
-      document.getElementById("btnStartStage2").addEventListener("click", () => startGameAt(2));
-      document.getElementById("btnStartStage3").addEventListener("click", () => startGameAt(3));
+      for(const id of ["map","soloMap"]){
+        document.getElementById(id).innerHTML=maps.map((m,i)=>`<option value="${i+1}">第 ${i+1} 關・${m.name}</option>`).join("")
+      }
+      document.getElementById("btnStart").onclick=()=>startGameAt(+document.getElementById("soloMap").value)
       document.getElementById("btnResume").addEventListener("click", togglePause);
       document.getElementById("btnRestartPause").addEventListener("click", () => startGameAt(state.stage));
       document.getElementById("btnRestartHud").addEventListener("click", () => startGameAt(state.stage));
@@ -2592,6 +2596,7 @@
               delete state.hiddenItems[keyOf(x,y)]
             }
           }
+          if(id!==1)state.revealedItems.push({col:c,row:r+(id===4?2:-2),type:POWER.PUSH,bounceTimer:0})
           return {...createPlayer(),id,x:c+.5,y:r+.5,maxBombs:2,fireRange:2}
         })
         state.player=players[0]; 
